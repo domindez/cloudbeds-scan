@@ -1,5 +1,5 @@
 // Configuración
-const OPENAI_MODEL = 'gpt-5-mini'; // Modelo de OpenAI para visión
+const OPENAI_MODEL = 'gpt-6-luna'; // Modelo de OpenAI para visión
 
 // Estado de la aplicación
 let selectedImage = null;
@@ -978,8 +978,8 @@ IMPORTANTE:
           ]
         }
       ],
-      max_completion_tokens: 2000,
-      reasoning_effort: 'minimal'
+      max_completion_tokens: 4000,
+      reasoning_effort: 'low'
     })
   });
 
@@ -1109,8 +1109,8 @@ IMPORTANTE:
           ]
         }
       ],
-      max_completion_tokens: 2500,
-      reasoning_effort: 'minimal'
+      max_completion_tokens: 4500,
+      reasoning_effort: 'low'
     })
   });
 
