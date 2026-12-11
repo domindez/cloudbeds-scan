@@ -3,7 +3,7 @@
 	"name": "Cloudbeds ID Scanner",
 	"version": "1.2.0",
 	"description": "Escanea documentos de identidad (pasaporte, DNI, etc.) y rellena automáticamente los datos del huésped en Cloudbeds. Incluye comparador de precios de competidores.",
-	"permissions": ["activeTab", "storage", "scripting", "tabs"],
+	"permissions": ["activeTab", "storage", "scripting", "tabs", "downloads", "downloads.ui"],
 	"host_permissions": ["https://*.cloudbeds.com/*", "https://api.openai.com/*", "https://*.booking.com/*"],
 	"action": {
 		"default_popup": "popup.html",
