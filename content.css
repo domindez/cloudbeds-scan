@@ -235,6 +235,15 @@
 .cloudbeds-non-gratos-toolbar {
 	display: flex;
 	justify-content: flex-end;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.cloudbeds-non-gratos-backup-note {
+	margin: 0;
+	font-size: 11px;
+	color: #9ca3af;
+	text-align: right;
 }
 
 .cloudbeds-non-gratos-message {
@@ -567,4 +576,25 @@
 	.cloudbeds-non-gratos-warning-body {
 		grid-template-columns: 1fr;
 	}
+}
+
+.cloudbeds-non-gratos-restore {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px solid #fcd34d;
+	border-radius: 8px;
+	background: #fffbeb;
+	color: #92400e;
+	font-size: 12px;
+}
+
+.cloudbeds-non-gratos-restore p {
+	margin: 0;
+}
+
+.cloudbeds-non-gratos-restore.is-hidden {
+	display: none;
 }

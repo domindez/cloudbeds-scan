@@ -3,6 +3,7 @@
 const CARD_SIGNATURE_BUTTON_ID = 'cloudbeds-card-signature-btn';
 const CARD_SIGNATURE_BUTTON_CLASS = 'cloudbeds-card-signature-btn';
 const NON_GRATOS_STORAGE_KEY = 'nonGratos';
+const NON_GRATOS_RESTORE_PENDING_KEY = 'nonGratosRestorePending';
 const NON_GRATOS_FLOATING_BUTTON_ID = 'cloudbeds-non-gratos-floating-btn';
 const NON_GRATOS_DIALOG_OVERLAY_ID = 'cloudbeds-non-gratos-dialog-overlay';
 const NON_GRATOS_WARNING_OVERLAY_ID = 'cloudbeds-non-gratos-warning-overlay';
@@ -530,6 +531,87 @@ async function findNonGratoMatchFromGuestData(guestData) {
   return findNonGratoMatchInList(guestData, nonGratos);
 }
 
+function exportNonGratosToFile(nonGratos) {
+  const payload = {
+    type: 'cloudbeds-non-gratos',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    nonGratos
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `non-gratos-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Acepta tanto el formato exportado ({ nonGratos: [...] }) como un array plano
+function extractNonGratosFromImport(parsed) {
+  if (Array.isArray(parsed)) {
+    return parsed;
+  }
+  if (parsed && Array.isArray(parsed.nonGratos)) {
+    return parsed.nonGratos;
+  }
+  return null;
+}
+
+// Fusiona sin duplicar: un registro se considera repetido si coincide el DNI/NIE
+// (normalizado) o, si no tiene DNI, el nombre (normalizado).
+function mergeImportedNonGratos(current, incoming) {
+  const merged = current.slice();
+  const seenDni = new Set(current.map(item => normalizeDni(item.dni)).filter(Boolean));
+  const seenNames = new Set(current.map(item => normalizeName(item.nombre)).filter(Boolean));
+  const seenIds = new Set(current.map(item => item.id).filter(Boolean));
+  let added = 0;
+  let skipped = 0;
+  let invalid = 0;
+
+  incoming.forEach(raw => {
+    if (!raw || typeof raw !== 'object') {
+      invalid++;
+      return;
+    }
+
+    const nombre = String(raw.nombre || '').trim();
+    const dni = normalizeDni(raw.dni);
+    if (!nombre && !dni) {
+      invalid++;
+      return;
+    }
+
+    const nameKey = normalizeName(nombre);
+    const isDuplicate = dni ? seenDni.has(dni) : seenNames.has(nameKey);
+    if (isDuplicate) {
+      skipped++;
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const id = raw.id && !seenIds.has(raw.id) ? String(raw.id) : createNonGratoId();
+    merged.push({
+      id,
+      nombre,
+      dni,
+      motivo: String(raw.motivo || '').trim(),
+      fechaIncidencia: String(raw.fechaIncidencia || '').slice(0, 10),
+      createdAt: raw.createdAt || now,
+      updatedAt: raw.updatedAt || now
+    });
+
+    seenIds.add(id);
+    if (dni) seenDni.add(dni);
+    if (nameKey) seenNames.add(nameKey);
+    added++;
+  });
+
+  return { merged, added, skipped, invalid };
+}
+
 function showNonGratoDialogMessage(messageEl, text, type) {
   messageEl.textContent = text;
   messageEl.className = `cloudbeds-non-gratos-message ${type}`;
@@ -568,7 +650,15 @@ async function openNonGratosDialog() {
     </div>
     <p class="cloudbeds-non-gratos-subtitle">Anade, edita o elimina huespedes con incidencia registrada.</p>
     <div class="cloudbeds-non-gratos-toolbar">
+      <button type="button" class="cloudbeds-non-gratos-secondary" data-action="import">Importar</button>
+      <button type="button" class="cloudbeds-non-gratos-secondary" data-action="export">Exportar</button>
       <button type="button" class="cloudbeds-non-gratos-primary" data-action="show-create-form">+ Anadir uno nuevo</button>
+      <input type="file" accept=".json,application/json" data-role="import-file" hidden>
+    </div>
+    <p class="cloudbeds-non-gratos-backup-note">Copia automatica en Descargas/CloudbedsScan/non-gratos-backup.json. Si reinstalas la extension, usa Importar con ese archivo.</p>
+    <div class="cloudbeds-non-gratos-restore is-hidden">
+      <p><strong>Extension recien instalada.</strong> Si tenias una lista de Non Gratos, pulsa <strong>Importar</strong> y elige <em>Descargas/CloudbedsScan/non-gratos-backup.json</em>. La copia automatica esta en pausa hasta entonces para no sobrescribirla.</p>
+      <button type="button" class="cloudbeds-non-gratos-secondary" data-action="skip-restore">No tengo copia, empezar de cero</button>
     </div>
     <div class="cloudbeds-non-gratos-message"></div>
     <form class="cloudbeds-non-gratos-form is-hidden">
@@ -626,6 +716,20 @@ async function openNonGratosDialog() {
 
   let nonGratos = await getNonGratos();
   let editingId = null;
+
+  const restoreBanner = dialog.querySelector('.cloudbeds-non-gratos-restore');
+  const restoreFlags = await chrome.storage.local.get([NON_GRATOS_RESTORE_PENDING_KEY]);
+  restoreBanner.classList.toggle('is-hidden', !restoreFlags[NON_GRATOS_RESTORE_PENDING_KEY]);
+
+  const clearRestorePending = async () => {
+    await chrome.storage.local.remove(NON_GRATOS_RESTORE_PENDING_KEY);
+    restoreBanner.classList.add('is-hidden');
+  };
+
+  dialog.querySelector('[data-action="skip-restore"]').addEventListener('click', async () => {
+    await clearRestorePending();
+    showNonGratoDialogMessage(messageEl, 'Copia automatica activada', 'success');
+  });
 
   const setFormVisibility = (visible) => {
     form.classList.toggle('is-hidden', !visible);
@@ -731,6 +835,61 @@ async function openNonGratosDialog() {
   cancelEditBtn.addEventListener('click', () => {
     clearNonGratoDialogMessage(messageEl);
     setEditingMode(null);
+  });
+
+  const importBtn = dialog.querySelector('[data-action="import"]');
+  const exportBtn = dialog.querySelector('[data-action="export"]');
+  const importFileInput = dialog.querySelector('[data-role="import-file"]');
+
+  exportBtn.addEventListener('click', () => {
+    clearNonGratoDialogMessage(messageEl);
+    if (nonGratos.length === 0) {
+      showNonGratoDialogMessage(messageEl, 'No hay registros para exportar', 'error');
+      return;
+    }
+    exportNonGratosToFile(nonGratos);
+    showNonGratoDialogMessage(messageEl, `Exportados ${nonGratos.length} registros`, 'success');
+  });
+
+  importBtn.addEventListener('click', () => {
+    clearNonGratoDialogMessage(messageEl);
+    importFileInput.value = '';
+    importFileInput.click();
+  });
+
+  importFileInput.addEventListener('change', async () => {
+    const file = importFileInput.files && importFileInput.files[0];
+    if (!file) {
+      return;
+    }
+
+    try {
+      const parsed = JSON.parse(await file.text());
+      const incoming = extractNonGratosFromImport(parsed);
+      if (!incoming) {
+        showNonGratoDialogMessage(messageEl, 'El archivo no tiene un formato valido de Non Gratos', 'error');
+        return;
+      }
+
+      // Releer de storage por si ha cambiado en otra pestana
+      const current = await getNonGratos();
+      const { merged, added, skipped, invalid } = mergeImportedNonGratos(current, incoming);
+      nonGratos = merged;
+      if (added > 0) {
+        await saveNonGratos(nonGratos);
+      }
+      await clearRestorePending();
+      setEditingMode(null);
+      renderRows();
+
+      const parts = [`${added} anadidos`];
+      if (skipped > 0) parts.push(`${skipped} ya existian`);
+      if (invalid > 0) parts.push(`${invalid} invalidos`);
+      showNonGratoDialogMessage(messageEl, `Importacion completada: ${parts.join(', ')}`, 'success');
+    } catch (error) {
+      console.error('Error importando Non Gratos:', error);
+      showNonGratoDialogMessage(messageEl, 'No se pudo leer el archivo (JSON invalido)', 'error');
+    }
   });
 
   tbody.addEventListener('click', async (event) => {

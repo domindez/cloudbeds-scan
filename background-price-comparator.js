@@ -301,3 +301,119 @@ function extractPricesFromPage() {
 	
 	return prices;
 }
+
+// ============================================
+// Copia de seguridad automática de Non Gratos
+// ============================================
+// chrome.storage.local se borra al desinstalar la extensión, así que cada vez que
+// cambia la lista se escribe un archivo en la carpeta de Descargas del usuario
+// (Descargas/CloudbedsScan/non-gratos-backup.json). Ese archivo NO se borra al
+// desinstalar y se puede volver a cargar con el botón "Importar".
+const NON_GRATOS_STORAGE_KEY = 'nonGratos';
+const NON_GRATOS_BACKUP_FILENAME = 'CloudbedsScan/non-gratos-backup.json';
+// Tras una instalación nueva no se escribe la copia hasta que el usuario importe la
+// anterior (o confirme que no tiene), para no machacar una copia previa con una lista vacía.
+const NON_GRATOS_RESTORE_PENDING_KEY = 'nonGratosRestorePending';
+let nonGratosBackupTimer = null;
+
+chrome.runtime.onInstalled.addListener(async (details) => {
+	try {
+		if (details.reason === 'install') {
+			const stored = await chrome.storage.local.get([NON_GRATOS_STORAGE_KEY]);
+			const hasData = Array.isArray(stored[NON_GRATOS_STORAGE_KEY]) && stored[NON_GRATOS_STORAGE_KEY].length > 0;
+			if (!hasData) {
+				await chrome.storage.local.set({ [NON_GRATOS_RESTORE_PENDING_KEY]: true });
+			}
+		} else if (details.reason === 'update') {
+			// Primera copia inmediata para quien ya tenía datos antes de esta versión
+			const stored = await chrome.storage.local.get([NON_GRATOS_STORAGE_KEY]);
+			const list = stored[NON_GRATOS_STORAGE_KEY];
+			if (Array.isArray(list) && list.length > 0) {
+				await writeNonGratosBackup(list);
+			}
+		}
+	} catch (error) {
+		console.error('Error inicializando copia de Non Gratos:', error);
+	}
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+	if (areaName !== 'local' || (!changes[NON_GRATOS_STORAGE_KEY] && !changes[NON_GRATOS_RESTORE_PENDING_KEY])) {
+		return;
+	}
+	if (nonGratosBackupTimer) {
+		clearTimeout(nonGratosBackupTimer);
+	}
+	nonGratosBackupTimer = setTimeout(async () => {
+		const flags = await chrome.storage.local.get([NON_GRATOS_RESTORE_PENDING_KEY]);
+		if (flags[NON_GRATOS_RESTORE_PENDING_KEY]) {
+			return;
+		}
+		const stored = await chrome.storage.local.get([NON_GRATOS_STORAGE_KEY]);
+		writeNonGratosBackup(stored[NON_GRATOS_STORAGE_KEY] || []).catch(error => {
+			console.error('Error guardando copia de seguridad de Non Gratos:', error);
+		});
+	}, 1000);
+});
+
+function encodeJsonAsDataUrl(payload) {
+	const json = JSON.stringify(payload, null, 2);
+	const bytes = new TextEncoder().encode(json);
+	let binary = '';
+	for (let i = 0; i < bytes.length; i += 0x8000) {
+		binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+	}
+	return `data:application/json;base64,${btoa(binary)}`;
+}
+
+async function writeNonGratosBackup(nonGratos) {
+	if (!chrome.downloads) {
+		return;
+	}
+
+	const payload = {
+		type: 'cloudbeds-non-gratos',
+		version: 1,
+		exportedAt: new Date().toISOString(),
+		nonGratos: Array.isArray(nonGratos) ? nonGratos : []
+	};
+
+	// Ocultar la burbuja de descargas mientras se escribe la copia (si está disponible)
+	const canToggleUi = typeof chrome.downloads.setUiOptions === 'function';
+	if (canToggleUi) {
+		try { await chrome.downloads.setUiOptions({ enabled: false }); } catch (e) { /* ignorar */ }
+	}
+
+	try {
+		const downloadId = await chrome.downloads.download({
+			url: encodeJsonAsDataUrl(payload),
+			filename: NON_GRATOS_BACKUP_FILENAME,
+			conflictAction: 'overwrite',
+			saveAs: false
+		});
+		await waitForDownloadToFinish(downloadId);
+		// Quitarlo del historial de descargas (el archivo se conserva en disco)
+		try { await chrome.downloads.erase({ id: downloadId }); } catch (e) { /* ignorar */ }
+	} finally {
+		if (canToggleUi) {
+			try { await chrome.downloads.setUiOptions({ enabled: true }); } catch (e) { /* ignorar */ }
+		}
+	}
+}
+
+function waitForDownloadToFinish(downloadId) {
+	return new Promise(resolve => {
+		const timeout = setTimeout(done, 10000);
+		function done() {
+			clearTimeout(timeout);
+			chrome.downloads.onChanged.removeListener(listener);
+			resolve();
+		}
+		function listener(delta) {
+			if (delta.id === downloadId && delta.state && delta.state.current !== 'in_progress') {
+				done();
+			}
+		}
+		chrome.downloads.onChanged.addListener(listener);
+	});
+}
